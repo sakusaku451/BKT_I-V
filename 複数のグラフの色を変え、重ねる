@@ -1,0 +1,186 @@
+Sub ColorAndCombineCharts()
+
+    Dim ws As Worksheet
+    Dim co As ChartObject
+    Dim s As Series
+    Dim colors As Variant
+    Dim idx As Long
+    Dim clr As Long
+
+    Dim wsCombined As Worksheet
+    Dim combinedSheetName As String
+    Dim lastRow As Long
+    Dim chtCombined As ChartObject
+    Dim newSeries As Series
+    Dim tempLabel As String
+    Dim existingCo As ChartObject
+    Dim hasMainChart As Boolean
+    Dim xAxisLabel As String
+    Dim yAxisLabel As String
+    Dim labelsCaptured As Boolean
+    Dim foundCount As Long
+    Dim addedCount As Long
+    Dim errLog As String
+
+    combinedSheetName = "重ね合わせグラフ"
+
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets(combinedSheetName).Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+
+    '========================================
+    '① 各データシートのグラフ(MainChart)に、シート順で色を設定
+    '========================================
+    colors = Array(RGB(0, 0, 0), RGB(112, 48, 160), RGB(0, 0, 255), RGB(0, 176, 240), _
+                   RGB(0, 176, 80), RGB(255, 255, 0), RGB(255, 192, 0), RGB(255, 0, 0))
+
+    idx = 0
+    foundCount = 0
+    labelsCaptured = False
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        If ws.Name <> combinedSheetName Then
+
+            hasMainChart = False
+            On Error Resume Next
+            Set existingCo = ws.ChartObjects("MainChart")
+            On Error GoTo 0
+            If Not existingCo Is Nothing Then hasMainChart = True
+
+            If hasMainChart Then
+
+                foundCount = foundCount + 1
+
+                If idx > UBound(colors) Then
+                    MsgBox ws.Name & " は9番目以降のシートのため、色が8色分しか用意されていません。", vbExclamation
+                    Exit Sub
+                End If
+
+                clr = colors(idx)
+
+                For Each co In ws.ChartObjects
+                    For Each s In co.Chart.SeriesCollection
+                        s.Format.Line.ForeColor.RGB = clr
+                        If s.MarkerStyle <> xlMarkerStyleNone Then
+                            s.MarkerForegroundColor = clr
+                            s.MarkerBackgroundColor = clr
+                        End If
+                    Next s
+                Next co
+
+                If Not labelsCaptured Then
+                    On Error Resume Next
+                    xAxisLabel = existingCo.Chart.Axes(xlCategory).AxisTitle.Text
+                    yAxisLabel = existingCo.Chart.Axes(xlValue).AxisTitle.Text
+                    On Error GoTo 0
+                    labelsCaptured = True
+                End If
+
+                idx = idx + 1
+
+            End If
+
+            Set existingCo = Nothing
+
+        End If
+
+    Next ws
+
+    ' MainChartが1つも見つからない場合はここで止めて知らせる
+    If foundCount = 0 Then
+        MsgBox "「MainChart」という名前のグラフが見つかりませんでした。" & vbNewLine & _
+               "グラフ作成マクロ(chtObj.Name = ""MainChart"" を含む版)を先に実行してから、" & _
+               "このマクロを実行してください。", vbExclamation
+        Exit Sub
+    End If
+
+    '========================================
+    '② 重ね合わせグラフを新しいシートに作成(1つだけ)
+    '========================================
+    Set wsCombined = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsCombined.Name = combinedSheetName
+
+    Set chtCombined = wsCombined.ChartObjects.Add(Left:=10, Top:=10, Width:=500, Height:=350)
+    chtCombined.Name = "ChartCombined"
+    With chtCombined.Chart
+        .ChartType = xlXYScatterLines
+        .HasLegend = True
+        .HasTitle = True
+        .ChartTitle.Text = "全シート重ね合わせ"
+    End With
+
+    addedCount = 0
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        If ws.Name <> combinedSheetName Then
+
+            hasMainChart = False
+            On Error Resume Next
+            Set existingCo = ws.ChartObjects("MainChart")
+            On Error GoTo 0
+            If Not existingCo Is Nothing Then hasMainChart = True
+
+            If hasMainChart Then
+
+                On Error GoTo SeriesErr
+
+                lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+
+                clr = existingCo.Chart.SeriesCollection(1).MarkerForegroundColor
+                ' 自動設定(xlAutomatic = -4105)や不正な値が来た場合は黒にフォールバック
+                If clr = xlAutomatic Or clr < 0 Then clr = RGB(0, 0, 0)
+
+                If IsNumeric(ws.Range("O2").Value) Then
+                    tempLabel = Format(ws.Range("O2").Value, "0.00") & "K"
+                Else
+                    tempLabel = ws.Name
+                End If
+
+                chtCombined.Chart.SeriesCollection.NewSeries
+                Set newSeries = chtCombined.Chart.SeriesCollection(chtCombined.Chart.SeriesCollection.Count)
+                With newSeries
+                    .XValues = ws.Range(ws.Cells(2, "D"), ws.Cells(lastRow, "D"))
+                    .Values = ws.Range(ws.Cells(2, "E"), ws.Cells(lastRow, "E"))
+                    .Name = tempLabel
+                    .MarkerStyle = xlMarkerStyleNone
+                    .Format.Line.Visible = msoTrue
+                    .Format.Line.ForeColor.RGB = clr
+                    .Format.Line.Weight = 2
+                End With
+
+                addedCount = addedCount + 1
+
+                On Error GoTo 0
+
+            End If
+
+            Set existingCo = Nothing
+
+        End If
+
+GoToNext:
+    Next ws
+
+    With chtCombined.Chart
+        .Axes(xlCategory).HasTitle = True
+        .Axes(xlCategory).AxisTitle.Text = xAxisLabel
+        .Axes(xlValue).HasTitle = True
+        .Axes(xlValue).AxisTitle.Text = yAxisLabel
+    End With
+
+    MsgBox "色の設定と重ね合わせグラフの作成が完了しました。" & vbNewLine & _
+           "MainChartが見つかったシート数: " & foundCount & vbNewLine & _
+           "重ね合わせグラフに追加された系列数: " & addedCount & _
+           IIf(Len(errLog) > 0, vbNewLine & vbNewLine & "エラーが発生したシート:" & vbNewLine & errLog, ""), vbInformation
+
+    Exit Sub
+
+SeriesErr:
+    errLog = errLog & ws.Name & ": " & Err.Description & vbNewLine
+    Resume GoToNext
+
+End Sub
