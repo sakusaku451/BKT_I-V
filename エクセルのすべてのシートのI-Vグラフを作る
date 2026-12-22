@@ -1,0 +1,150 @@
+Sub CreateResistivityChartsScaled()
+    Dim ws As Worksheet
+    Dim lastCol As Long, lastRow As Long
+    Dim c As Long, r As Long
+    Dim headerVal As String
+    Dim keep() As Boolean
+    Dim foundCount As Long
+    Dim rngX As Range, rngY As Range
+    Dim rngC As Range
+    Dim chtObj As ChartObject
+    Dim skippedSheets As String
+    Dim inputStrA As String, inputStrB As String
+    Dim multiplierA As Double, multiplierB As Double
+    Dim xAxisLabel As String
+    Dim yAxisLabel As String
+    Dim maxVal As Double, minVal As Double
+    Dim maxRow As Long, minRow As Long
+
+    Const H1 As String = "I_s"
+    Const H2 As String = "V_nv"
+    Const H3 As String = "sensor_B_(K)"
+
+    ' ---- ここで1回だけ入力(全シート共通で使う) ----
+    inputStrA = InputBox("A列(I_s)に掛ける倍率を入力してください" & vbNewLine & _
+                          "(例: 10^3倍にしたい場合は 1000 または 1E3 と入力)", _
+                          "A列の倍率の入力", "1")
+    If inputStrA = "" Then Exit Sub ' キャンセル
+    If Not IsNumeric(inputStrA) Then
+        MsgBox "数値で入力してください。", vbExclamation
+        Exit Sub
+    End If
+    multiplierA = CDbl(inputStrA)
+
+    inputStrB = InputBox("B列(V_nv)に掛ける倍率を入力してください" & vbNewLine & _
+                          "(例: 10^3倍にしたい場合は 1000 または 1E3 と入力)", _
+                          "B列の倍率の入力", "1")
+    If inputStrB = "" Then Exit Sub
+    If Not IsNumeric(inputStrB) Then
+        MsgBox "数値で入力してください。", vbExclamation
+        Exit Sub
+    End If
+    multiplierB = CDbl(inputStrB)
+
+    xAxisLabel = InputBox("横軸のラベルを入力してください", "横軸ラベルの入力", "I (A)")
+    If xAxisLabel = "" Then Exit Sub
+
+    yAxisLabel = InputBox("縦軸のラベルを入力してください", "縦軸ラベルの入力", "V (V)")
+    If yAxisLabel = "" Then Exit Sub
+    ' --------------------------------------------
+
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        lastCol = ws.Cells(1, ws.Columns.Count).End(xlToLeft).Column
+        If ws.Cells(1, 1).Value = "" And lastCol = 1 Then
+            skippedSheets = skippedSheets & ws.Name & vbNewLine
+            GoTo NextSheet
+        End If
+
+        ReDim keep(1 To lastCol)
+        foundCount = 0
+
+        ' 1行目を走査し、対象ヘッダーの列を記録
+        For c = 1 To lastCol
+            headerVal = Trim$(CStr(ws.Cells(1, c).Value))
+            If headerVal = H1 Or headerVal = H2 Or headerVal = H3 Then
+                keep(c) = True
+                foundCount = foundCount + 1
+            End If
+        Next c
+
+        If foundCount < 2 Then
+            skippedSheets = skippedSheets & ws.Name & vbNewLine
+            GoTo NextSheet
+        End If
+
+        ' 対象外の列を削除(相対順序は保たれるのでA:I_s, B:V_nv, C:sensor_B_(K)になる)
+        For c = lastCol To 1 Step -1
+            If Not keep(c) Then
+                ws.Columns(c).Delete
+            End If
+        Next c
+
+        lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+        If lastRow < 2 Then GoTo NextSheet
+
+        ' ---- O1に項目名、O2に(C列の最大値+最小値)/2を実際のセル番地で記入 ----
+        Set rngC = ws.Range(ws.Cells(2, 3), ws.Cells(lastRow, 3))
+        maxVal = Application.WorksheetFunction.Max(rngC)
+        minVal = Application.WorksheetFunction.Min(rngC)
+        maxRow = Application.WorksheetFunction.Match(maxVal, rngC, 0) + 1
+        minRow = Application.WorksheetFunction.Match(minVal, rngC, 0) + 1
+
+        ws.Cells(1, 15).Value = "温度中央" ' O1
+        ws.Cells(2, 15).Formula = "=(C" & maxRow & "+C" & minRow & ")/2" ' O2
+        ' --------------------------------------------------------------
+
+        ' ---- D列・E列にそれぞれの倍率をかけた数式を追加(元データのA・Bは温存) ----
+        ws.Cells(1, 4).Value = "I_s_x" & multiplierA
+        ws.Cells(1, 5).Value = "V_nv_x" & multiplierB
+
+        For r = 2 To lastRow
+            ws.Cells(r, 4).Formula = "=A" & r & "*" & multiplierA
+            ws.Cells(r, 5).Formula = "=B" & r & "*" & multiplierB
+        Next r
+        ' --------------------------------------------------------------------
+
+        Set rngX = ws.Range(ws.Cells(2, 4), ws.Cells(lastRow, 4)) ' D列(I_s×倍率A)
+        Set rngY = ws.Range(ws.Cells(2, 5), ws.Cells(lastRow, 5)) ' E列(V_nv×倍率B)
+
+        Set chtObj = ws.ChartObjects.Add( _
+            Left:=ws.Cells(2, 7).Left, _
+            Top:=ws.Cells(2, 7).Top, _
+            Width:=400, Height:=300)
+
+        chtObj.Name = "MainChart"
+
+        With chtObj.Chart
+            .ChartType = xlXYScatter
+            With .SeriesCollection.NewSeries
+                .XValues = rngX
+                .Values = rngY
+                .Name = ws.Name
+            End With
+
+            .HasTitle = False
+
+            .Axes(xlCategory).HasTitle = True
+            .Axes(xlCategory).AxisTitle.Text = xAxisLabel
+
+            .Axes(xlValue).HasTitle = True
+            .Axes(xlValue).AxisTitle.Text = yAxisLabel
+        End With
+
+NextSheet:
+    Next ws
+
+    Application.DisplayAlerts = True
+    Application.ScreenUpdating = True
+
+    If Len(skippedSheets) > 0 Then
+        MsgBox "完了しました。" & vbNewLine & vbNewLine & _
+               "以下のシートは対象列が見つからず処理をスキップしました:" & vbNewLine & skippedSheets, vbInformation
+    Else
+        MsgBox "すべてのシートでグラフ作成が完了しました。", vbInformation
+    End If
+
+End Sub
